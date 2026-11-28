@@ -24,6 +24,7 @@
     "appId": "site.secretarea.desktop",
     "productName": "SecretArea",
     "asar": true,
+    "beforePack": "packaging/windows/prepare-installer-assets.cjs",
     "directories": {
       "output": "release"
     },
@@ -59,7 +60,18 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "SecretArea"
+      "shortcutName": "SecretArea",
+      "include": "packaging/windows/secretarea-installer.nsh",
+      "installerIcon": "packaging/windows/installer-icon.ico",
+      "uninstallerIcon": "packaging/windows/installer-icon.ico",
+      "installerLanguages": [
+        "en_US",
+        "fr_FR",
+        "es_ES",
+        "ar_SA"
+      ],
+      "multiLanguageInstaller": true,
+      "unicode": true
     },
     "linux": {
       "target": [

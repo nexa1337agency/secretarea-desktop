@@ -1025,11 +1025,19 @@ function clearStartupDeferredTimers() {
   }
 }
 
-function performFullAppShutdown() {
+let gracefulShutdownPromise = null;
+let gracefulShutdownCompleted = false;
+
+function stopNonDownloadSubsystemsSync() {
   isQuitting = true;
   clearStartupDeferredTimers();
   try {
     if (hardwareMonitor) hardwareMonitor.shutdown();
+  } catch {
+    // ignore
+  }
+  try {
+    if (hardwareIntelligenceManager) hardwareIntelligenceManager.shutdown();
   } catch {
     // ignore
   }
@@ -1058,11 +1066,36 @@ function performFullAppShutdown() {
   } catch {
     // ignore
   }
-  try {
-    if (downloadManager) downloadManager.shutdown();
-  } catch {
-    // ignore
+}
+
+async function runGracefulAppShutdown(timeoutMs = 3500) {
+  if (gracefulShutdownPromise) {
+    return gracefulShutdownPromise;
   }
+  gracefulShutdownPromise = (async () => {
+    stopNonDownloadSubsystemsSync();
+    if (downloadManager) {
+      let timeoutHandle = null;
+      try {
+        await Promise.race([
+          Promise.resolve(downloadManager.shutdown()),
+          new Promise((resolve) => {
+            timeoutHandle = setTimeout(resolve, timeoutMs);
+          }),
+        ]);
+      } catch {
+        // ignore download shutdown error
+      } finally {
+        if (timeoutHandle) clearTimeout(timeoutHandle);
+      }
+    }
+    gracefulShutdownCompleted = true;
+  })();
+  return gracefulShutdownPromise;
+}
+
+async function performFullAppShutdown() {
+  await runGracefulAppShutdown();
   destroySystemTray();
   for (const win of BrowserWindow.getAllWindows()) {
     if (win && !win.isDestroyed()) {
@@ -2187,33 +2220,31 @@ app.whenReady().then(async () => {
   });
 });
 
-app.on('before-quit', () => {
-  isQuitting = true;
-  clearStartupDeferredTimers();
-  if (hardwareMonitor) {
-    hardwareMonitor.shutdown();
+app.on('before-quit', (event) => {
+  if (gracefulShutdownCompleted) {
+    return;
   }
-  if (hardwareIntelligenceManager) {
-    hardwareIntelligenceManager.shutdown();
+  const requiresAsync =
+    Boolean(gracefulShutdownPromise) ||
+    Boolean(
+      downloadManager &&
+        typeof downloadManager.needsAsyncShutdown === 'function' &&
+        downloadManager.needsAsyncShutdown()
+    );
+  if (!requiresAsync) {
+    stopNonDownloadSubsystemsSync();
+    try {
+      if (downloadManager) void downloadManager.shutdown();
+    } catch {
+      // ignore
+    }
+    gracefulShutdownCompleted = true;
+    return;
   }
-  if (gamingSessionManager) {
-    gamingSessionManager.shutdown();
-  }
-  if (pcCleaner) {
-    pcCleaner.cancel();
-  }
-  if (qbitSetupManager) {
-    qbitSetupManager.shutdown();
-  }
-  if (presentMonManager) {
-    presentMonManager.shutdown();
-  }
-  if (openSourceToolsManager) {
-    openSourceToolsManager.shutdown();
-  }
-  if (downloadManager) {
-    downloadManager.shutdown();
-  }
+  event.preventDefault();
+  void runGracefulAppShutdown().finally(() => {
+    app.quit();
+  });
 });
 
 app.on('window-all-closed', () => {
